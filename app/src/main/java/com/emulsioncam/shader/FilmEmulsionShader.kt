@@ -20,7 +20,7 @@ object FilmEmulsionShader {
         out vec4 fragColor;
 
         uniform samplerExternalOES uCameraTex;
-        uniform vec2 uResolution;
+        uniform sampler2D uGlow;
         uniform float uTime;
 
         // 0 = CINE 800T, 1 = VISION3 500T, 2 = PORTRA 400, 3 = TRI-X 400, 4 = KODACHROME 64
@@ -57,26 +57,6 @@ object FilmEmulsionShader {
             return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
-        // Cheap 9-tap radial sample for red-layer halation + emulsion softness
-        vec3 sampleHalation(vec2 uv, vec2 texel, float spreadPx, float blurPx) {
-            vec3 acc = vec3(0.0);
-            float total = 0.0;
-            vec2 dirs[8] = vec2[8](
-                vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
-                vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707)
-            );
-            for (int i = 0; i < 8; i++) {
-                vec3 s = texture(uCameraTex, uv + dirs[i] * texel * spreadPx).rgb;
-                float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
-                // Highlights above threshold scatter back into red/orange emulsion layer
-                float mask = smoothstep(0.62, 1.0, lum);
-                acc += s * mask;
-                total += 1.0;
-            }
-            vec3 soft = texture(uCameraTex, uv + vec2(texel.x, texel.y) * blurPx).rgb;
-            return (acc / total) + soft * 0.12;
-        }
-
         vec3 applyFilmStock(vec3 c, int stock) {
             if (stock == 0) {
                 // CINE 800T (Tungsten): cool cyan shadows, warm tungsten highlights
@@ -105,26 +85,27 @@ object FilmEmulsionShader {
         }
 
         void main() {
-            vec2 texel = 1.0 / uResolution;
-            vec3 base = texture(uCameraTex, vTexCoord).rgb;
-
-            // Apply manual EV bias
-            base *= pow(2.0, uEvOffset);
-
-            // Halation scatter (strongest on CINE 800T & VISION3 500T)
-            float spreadPx = mix(2.0, 18.0, uHalationSpread);
-            float blurPx   = mix(0.0, 2.5, uEmulsionBlur);
-            vec3 haloRaw   = sampleHalation(vTexCoord, texel, spreadPx, blurPx);
-
-            float halationWeight = (uStock == 0) ? 0.55 : (uStock == 1 ? 0.30 : (uStock == 3 ? 0.0 : 0.15));
-            vec3 halationTint = vec3(1.0, 0.24, 0.06); // Remjet-removed red-orange scatter
-            vec3 col = mix(base, haloRaw, uEmulsionBlur * 0.22);
-            col += haloRaw * halationTint * uHalationSpread * halationWeight;
+            // Emulsion softness: 9-tap gaussian, sized relative to the image
+            vec2 r = uEmulsionBlur * 0.7 / vec2(textureSize(uGlow, 0));
+            vec3 col = vec3(0.0);
+            for (int x = -1; x <= 1; x++) {
+                for (int y = -1; y <= 1; y++) {
+                    float w = float((2 - abs(x)) * (2 - abs(y))) / 16.0;
+                    col += texture(uCameraTex, vTexCoord + vec2(x, y) * r).rgb * w;
+                }
+            }
 
             // Chemical Development (S-curve toe/shoulder + color stock matrix)
             col = applyFilmStock(col, uStock);
             col = clamp(col, 0.0, 1.0);
             col = mix(col, col * col * (3.0 - 2.0 * col), clamp((uChemicalDev - 0.5), 0.0, 1.0));
+
+            // Halation: blurred highlights screened back in as red-orange light
+            float weight = uStock == 0 ? 1.0 : (uStock == 1 ? 0.5 : (uStock == 3 ? 0.0 : 0.2));
+            float glow = 1.0 - exp(-5.0 * texture(uGlow, vTexCoord).r);
+            float core = smoothstep(0.9, 1.0, dot(col, vec3(0.2126, 0.7152, 0.0722)));
+            vec3 halo = vec3(1.0, 0.22, 0.05) * glow * weight * uHalationSpread * (1.0 - 0.7 * core);
+            col = 1.0 - (1.0 - col) * (1.0 - halo);
 
             // Silver Halide Crystal Grain (clumped high/mid/fine layers, weighted to midtones)
             float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));

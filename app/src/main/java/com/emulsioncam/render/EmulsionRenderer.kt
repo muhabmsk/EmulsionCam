@@ -15,7 +15,7 @@ import javax.microedition.khronos.opengles.GL10
 /** Shared by preview and capture so both get identical values. */
 fun applyFilmUniforms(program: Int, s: CameraSettings, width: Int, height: Int, time: Float) {
     fun loc(name: String) = GLES30.glGetUniformLocation(program, name)
-    GLES30.glUniform2f(loc("uResolution"), width.toFloat(), height.toFloat())
+    GLES30.glUniform1i(loc("uGlow"), 1)
     GLES30.glUniform1f(loc("uTime"), time)
     GLES30.glUniform1i(loc("uStock"), s.stock)
     GLES30.glUniform1f(loc("uGrainSize"), 0.5f + 2f * s.grain)
@@ -40,6 +40,8 @@ class EmulsionRenderer(
         private set
 
     private var program = 0
+    private var cameraTex = 0
+    private var glow: Halation? = null
     private var texture: SurfaceTexture? = null
     private val start = System.nanoTime()
     private val matrix = FloatArray(16)
@@ -67,6 +69,8 @@ class EmulsionRenderer(
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, ids[0])
+        cameraTex = ids[0]
+        glow = Halation(external = true)
         texture = SurfaceTexture(ids[0]).apply {
             setDefaultBufferSize(1440, 1080)
             setOnFrameAvailableListener { view.requestRender() }
@@ -93,6 +97,13 @@ class EmulsionRenderer(
             coords.put(i * 2 + 1, matrix[1] * u + matrix[5] * v + matrix[13])
         }
         time = (System.nanoTime() - start) / 1e9f
+        val halo = glow!!.render(cameraTex, 320, 240)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halo)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTex)
         GLES30.glUseProgram(program)
         applyFilmUniforms(program, settings, width, height, time)
         listOf("aPosition" to positions, "aTexCoord" to coords).forEach { (name, data) ->

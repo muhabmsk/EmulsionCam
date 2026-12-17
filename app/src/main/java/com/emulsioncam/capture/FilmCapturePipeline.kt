@@ -15,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.provider.MediaStore
 import android.util.Size
+import com.emulsioncam.render.Halation
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -132,6 +133,11 @@ object FilmCapturePipeline {
             }
             input.recycle()
 
+            val halo = Halation(external = false)
+                .render(tex[0], if (w > h) 320 else 240, if (w > h) 240 else 320)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, halo)
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
             val fbo = IntArray(1)
             GLES30.glGenFramebuffers(1, fbo, 0)
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo[0])

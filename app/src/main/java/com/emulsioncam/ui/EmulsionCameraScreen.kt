@@ -2,6 +2,15 @@
 package com.emulsioncam.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +51,8 @@ data class CameraLimits(
     val evStep: Float,
 )
 
+private val Amber = Color(0xFFE8883A)
+
 @Composable
 fun EmulsionCameraScreen(
     settings: CameraSettings,
@@ -51,18 +62,76 @@ fun EmulsionCameraScreen(
     onShutter: () -> Unit,
     preview: @Composable (Modifier) -> Unit,
 ) {
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFF6A3D))) {
+    var cameraTab by remember { mutableStateOf(false) }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Amber)) {
         Surface(color = Color.Black, contentColor = Color.White) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 preview(Modifier.fillMaxWidth().weight(1f))
-
-                Column(
-                    Modifier.height(260.dp).verticalScroll(rememberScrollState())
-                        .background(Color(0xFF120C0A)).padding(horizontal = 16.dp)
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    Chips(FILM_STOCKS.indices.toList(), settings.stock, { FILM_STOCKS[it] }) {
-                        onChange(settings.copy(stock = it))
+                    FILM_STOCKS.forEachIndexed { i, name ->
+                        Tab(name, i == settings.stock) { onChange(settings.copy(stock = i)) }
                     }
+                }
+                Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(20.dp)) {
+                    Tab("FILM", !cameraTab) { cameraTab = false }
+                    Tab("CAMERA", cameraTab) { cameraTab = true }
+                }
+                Column(
+                    Modifier.height(180.dp).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp)
+                ) {
+                    if (!cameraTab) {
+                        Control("Halation", settings.halation) { onChange(settings.copy(halation = it)) }
+                        Control("Softness", settings.blur) { onChange(settings.copy(blur = it)) }
+                        Control("Grain size", settings.grain) { onChange(settings.copy(grain = it)) }
+                        Control("Grain amount", settings.crystal) { onChange(settings.copy(crystal = it)) }
+                        Control("Development", settings.chemical) { onChange(settings.copy(chemical = it)) }
+                    } else {
+                        CameraControls(settings, limits, onChange)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    Arrangement.SpaceBetween, Alignment.CenterVertically,
+                ) {
+                    Row(Modifier.width(132.dp), Arrangement.spacedBy(6.dp)) {
+                        listOf(0.5f to ".5", 1f to "1×", 5f to "5×").forEach { (zoom, name) ->
+                            Box(
+                                Modifier.size(40.dp).clip(CircleShape)
+                                    .background(if (zoom == settings.lens) Amber else Color(0xFF222222))
+                                    .clickable { onChange(settings.copy(lens = zoom)) },
+                                contentAlignment = Alignment.Center,
+                            ) { Text(name, fontSize = 13.sp) }
+                        }
+                    }
+                    Box(
+                        Modifier.size(72.dp).border(3.dp, Color.White, CircleShape).padding(7.dp)
+                            .clip(CircleShape).background(if (saving) Amber else Color.White)
+                            .clickable(enabled = !saving, onClickLabel = "Take photo") { onShutter() }
+                    )
+                    Text(if (saving) "Developing…" else "", Modifier.width(132.dp), fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label, Modifier.clickable(onClick = onClick).padding(vertical = 8.dp),
+        fontSize = 12.sp, letterSpacing = 1.sp, color = if (selected) Amber else Color(0xFF777270),
+    )
+}
+
+@Composable
+private fun CameraControls(
+    settings: CameraSettings, limits: CameraLimits, onChange: (CameraSettings) -> Unit,
+) {
                     Toggle("Manual exposure", settings.manualExposure) {
                         onChange(settings.copy(manualExposure = it))
                     }
@@ -93,39 +162,6 @@ fun EmulsionCameraScreen(
                             onChange(settings.copy(kelvin = (it / 50).roundToInt() * 50))
                         }
                     }
-                    Control("Grain", settings.grain) { onChange(settings.copy(grain = it)) }
-                    Control("Crystal size", settings.crystal) { onChange(settings.copy(crystal = it)) }
-                    Control("Halation", settings.halation) { onChange(settings.copy(halation = it)) }
-                    Control("Chemical", settings.chemical) { onChange(settings.copy(chemical = it)) }
-                    Control("Emulsion blur", settings.blur) { onChange(settings.copy(blur = it)) }
-                }
-
-                Column(
-                    Modifier.fillMaxWidth().padding(8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Chips(listOf(0.5f, 1f, 5f), settings.lens, { "${it}x" }) {
-                        onChange(settings.copy(lens = it))
-                    }
-                    Button(onClick = onShutter, enabled = !saving) {
-                        Text(if (saving) "Developing…" else "SHUTTER")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> Chips(items: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items.forEach {
-            FilterChip(selected = it == selected, onClick = { onPick(it) }, label = { Text(label(it)) })
-        }
-    }
 }
 
 @Composable
@@ -143,8 +179,10 @@ private fun Control(
     range: ClosedFloatingPointRange<Float> = 0f..1f,
     onChange: (Float) -> Unit,
 ) {
-    Text(label, style = MaterialTheme.typography.labelMedium)
-    Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range)
+    Row(Modifier.height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(104.dp), fontSize = 12.sp, color = Color(0xFFBDB6B0))
+        Slider(value = value.coerceIn(range), onValueChange = onChange, valueRange = range)
+    }
 }
 
 @Composable
